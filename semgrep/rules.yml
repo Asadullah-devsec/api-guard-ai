@@ -1,0 +1,19 @@
+rules:
+  - id: apiguard-sensitive-route-without-auth
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Sensitive-looking route (debug/admin/internal/export) has no authentication
+      dependency. Possible Broken Authentication / BOLA (OWASP API1/API2:2023).
+    patterns:
+      - pattern: |
+          @app.$METHOD("$PATH", ...)
+          def $F(...):
+              ...
+      - pattern-not: |
+          @app.$METHOD("$PATH", ..., dependencies=[...], ...)
+          def $F(...):
+              ...
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: .*(debug|admin|internal|export).*

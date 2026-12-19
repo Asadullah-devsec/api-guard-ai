@@ -1,0 +1,71 @@
+name: API-Guard Security Gate
+
+on:
+  push:
+    branches-ignore: ["fix/api-guard-*"]
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt semgrep
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz | tar -xz gitleaks
+          sudo mv gitleaks /usr/local/bin/
+
+      - name: Start target app (staging instance)
+        run: |
+          nohup uvicorn target_app.main:app --port 8000 > app.log 2>&1 &
+          for i in $(seq 1 20); do curl -s http://127.0.0.1:8000/api/products > /dev/null && break; sleep 1; done
+
+      - name: Secret + static analysis (Gitleaks, Semgrep)
+        id: scan
+        continue-on-error: true
+        run: python scanner/run_scanners.py
+
+      - name: Shadow API Hunter (spec diff + live probe)
+        id: hunt
+        continue-on-error: true
+        run: python shadow_hunter/hunter.py
+
+      - name: Job summary
+        if: always()
+        run: |
+          echo "## API-Guard AI report" >> $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat reports/scan.json reports/shadow.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: AI remediation (opens a Pull Request)
+        if: ${{ (steps.scan.outcome == 'failure' || steps.hunt.outcome == 'failure') && github.event_name == 'push' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          GITHUB_TOKEN: ${{ secrets.PR_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python ai_patcher/patcher.py --open-pr
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-guard-reports
+          path: reports/*.json
+
+      - name: Security gate decision
+        if: ${{ steps.scan.outcome == 'failure' || steps.hunt.outcome == 'failure' }}
+        run: |
+          echo "::error::API-Guard AI blocked this change: security findings detected."
+          exit 1
