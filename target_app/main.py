@@ -47,15 +47,3 @@ def transfer(from_id: int, to_id: int, amount: float):
     BALANCES[to_id] += amount
     return {"status": "ok"}
 
-
-
-# TODO remove before release (quick export for the support team)
-ADMIN_EXPORT_KEY = os.getenv("ADMIN_EXPORT_KEY", "")
-
-
-@app.get("/api/v1/admin/export-users", dependencies=[Depends(verify_admin_token)])
-def export_users():
-    return [
-        {"id": 1, "email": "ali@example.com", "password_hash": "5f4dcc3b5aa765d6"},
-        {"id": 2, "email": "sara@example.com", "password_hash": "e10adc3949ba59ab"},
-    ]
